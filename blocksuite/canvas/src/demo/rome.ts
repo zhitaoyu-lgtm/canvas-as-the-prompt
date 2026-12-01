@@ -637,7 +637,7 @@ export function mountRome(rootEl: any) {
       setTimeout(() => dispatchEvent(new Event('cx-ai-open')), 220);
     }, 420);
   }, true);
-  setInterval(() => { if (!pointerDown && Date.now() - lastUp > 1100) { void fillTyped(); void fillWritten(); } }, 400);
+  setInterval(() => { if (!document.hasFocus() || document.hidden) return; if (!pointerDown && Date.now() - lastUp > 1100) { void fillTyped(); void fillWritten(); } }, 400);
 
   /** The background reading leaves the film's own marks and pictures alone. */
   const owns = (ids: Set<string>) => {
