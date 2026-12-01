@@ -69,13 +69,26 @@ function read(img: HTMLImageElement | HTMLCanvasElement, max = 900): Look {
   if (clear > n * 0.04) { for (let i = 0; i < n; i++) mask[i] = d[i * 4 + 3] > 110 ? 1 : 0; }
   else {
     // a plain ground: what can be reached from the edges through colours like the corners' is ground
-    const cs = [0, w - 1, n - w, n - 1].map(i => [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]]), bg = [0, 1, 2].map(c => cs.reduce((s, q) => s + q[c], 0) / 4);
+    // the ground's colour is the commonest colour along the picture's edge (a corner may sit on a dot or a line)
+    const edge: number[] = []; for (let i = 0; i < w; i++) edge.push(i, n - w + i); for (let j = 0; j < h; j++) edge.push(j * w, j * w + w - 1);
+    const tally = new Map<number, number>(); let top = 0, topN = 0;
+    for (const i of edge) { const key = ((d[i * 4] >> 3) << 10) | ((d[i * 4 + 1] >> 3) << 5) | (d[i * 4 + 2] >> 3), c = (tally.get(key) ?? 0) + 1; tally.set(key, c); if (c > topN) { topN = c; top = key; } }
+    const of = edge.filter(i => (((d[i * 4] >> 3) << 10) | ((d[i * 4 + 1] >> 3) << 5) | (d[i * 4 + 2] >> 3)) === top), bg = [0, 1, 2].map(c => of.reduce((s2, i) => s2 + d[i * 4 + c], 0) / of.length);
     const near = (i: number) => Math.abs(d[i * 4] - bg[0]) + Math.abs(d[i * 4 + 1] - bg[1]) + Math.abs(d[i * 4 + 2] - bg[2]) < 70;
     const seen = new Uint8Array(n), st: number[] = [];
     for (let i = 0; i < w; i++) { st.push(i, n - w + i); } for (let j = 0; j < h; j++) { st.push(j * w, j * w + w - 1); }
     while (st.length) { const i = st.pop()!; if (seen[i] || !near(i)) continue; seen[i] = 1; const px = i % w, py = (i / w) | 0; if (px > 0) st.push(i - 1); if (px < w - 1) st.push(i + 1); if (py > 0) st.push(i - w); if (py < h - 1) st.push(i + w); }
     for (let i = 0; i < n; i++) mask[i] = seen[i] ? 0 : 1;
   }
+  // specks are not the figure: a screenshot carries the board's dots, a scan its dust. Only pieces of some size count.
+  { const lab2 = new Int32Array(n), sizes: number[] = [0]; let id2 = 0;
+    for (let s0 = 0; s0 < n; s0++) { if (!mask[s0] || lab2[s0]) continue; id2++; let c = 0; const st2 = [s0]; lab2[s0] = id2;
+      while (st2.length) { const i = st2.pop()!; c++; const px = i % w, py = (i / w) | 0;
+        if (px > 0 && mask[i - 1] && !lab2[i - 1]) { lab2[i - 1] = id2; st2.push(i - 1); } if (px < w - 1 && mask[i + 1] && !lab2[i + 1]) { lab2[i + 1] = id2; st2.push(i + 1); }
+        if (py > 0 && mask[i - w] && !lab2[i - w]) { lab2[i - w] = id2; st2.push(i - w); } if (py < h - 1 && mask[i + w] && !lab2[i + w]) { lab2[i + w] = id2; st2.push(i + w); } }
+      sizes.push(c); }
+    const big = Math.max(...sizes), least = Math.max(big * 0.02, n * 0.0008);
+    if (id2 > 1) for (let i = 0; i < n; i++) if (mask[i] && sizes[lab2[i]] < least) mask[i] = 0; }
   let x0 = w, y0 = h, x1 = -1, y1 = -1;
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (mask[j * w + i]) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
   const box: Box = x1 < 0 ? { x: 0, y: 0, w, h } : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
@@ -473,7 +486,7 @@ export function mountChar(rootEl: any) {
     if (hairWords && (over.length || around.length)) return { op: 'hair', subject, marks, line: (over.length ? over : around).flatMap(ptsOf) };
     if (lampFound && !hairWords) return { op: 'light', subject, marks, light: lampFound.at, gesture: 'char:lamp', learned: !lightWords && learnedHere('char:lamp') };
     if ((!words.trim() || hairWords) && over.length) return { op: 'hair', subject, marks, line: over.flatMap(ptsOf) };
-    if (lightWords) { const c = mid(fig), pts = outside.flatMap(ptsOf); const L: Pt = pts.length ? pts.sort((p, q) => q[1] < p[1] ? 1 : -1)[0] : [c[0] - fig.w, fig.y - fig.h]; return { op: 'light', subject, marks, light: L }; }
+    if (lightWords) { const c = mid(fig), pts = outside.flatMap(ptsOf); const L: Pt = pts.length ? pts.sort((p, q) => q[1] < p[1] ? 1 : -1)[0] : [c[0] - fig.w, fig.y - fig.h]; return { op: 'light', subject, marks, light: L, ...(pts.length ? { gesture: 'char:lamp' } : {}) }; }
     if (lookWords) return outside.length ? { op: 'look', subject, marks, to: target(outside) } : null;
     // no words: a gesture explained in words before means what it meant then
     // (only for what was taught: a small drawing off the body — an apple, a dot — never long lines, which may be hair,
@@ -483,6 +496,12 @@ export function mountChar(rootEl: any) {
     const roundness = (m: any) => { const p = ptsOf(m); if (p.length < 6) return 0; let A = 0, L = 0; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; A += a[0] * b[1] - b[0] * a[1]; L += Math.hypot(b[0] - a[0], b[1] - a[1]); } return L ? (4 * Math.PI * Math.abs(A / 2)) / (L * L) : 0; };
     const roundOnes = smallThings.filter(m => roundness(m) > 0.62);
     if (!words.trim() && roundOnes.length && smallThings.length === things.length && !over.length && !lampFound && learnedHere('char:beside')) return { op: 'look', subject, marks, to: target(smallThings), learned: true, gesture: 'char:beside' };
+    // a lamp, once explained, needs no words again however it is drawn next time: any drawing set beside or above the
+    // figure (not on it, not a round little thing to look at, not under its feet) is the light, where it was drawn
+    if (!words.trim() && !over.length && outside.length && outside.length === marks.length && !roundOnes.length && learnedHere('char:lamp')) {
+      const at = mid(unionBox(outside.map(boxOf)));
+      if (at[1] < fig.y + fig.h * 0.85) return { op: 'light', subject, marks, light: at, learned: true, gesture: 'char:lamp' };
+    }
     return null;
   }
 
@@ -839,6 +858,6 @@ export function mountChar(rootEl: any) {
   }, true);
 
   const eyesOf = async (id: string) => { const e = byId(id), r = e && (await readImage(e)); if (!r) return []; const b = boxOf(e), k = b.w / r.look.w; return r.look.eyes.map((q: any) => ({ x: b.x + q.box.x * k, y: b.y + q.box.y * k, w: q.box.w * k, h: q.box.h * k })); };
-  W.cxChar = { run, owns, claims, state: P, perform, planFor, eyesOf, moreMaterials };
+  W.cxChar = { run, owns, claims, state: P, perform, planFor, eyesOf, moreMaterials, stageOf: filmStageOf };
   return run;
 }
