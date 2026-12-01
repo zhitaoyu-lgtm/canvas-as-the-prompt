@@ -331,6 +331,13 @@ export function mountChar(rootEl: any) {
       const score = iou - eyeD * 1.5 - Math.abs(a.eyeLum - b.eyeLum) / 255;
       if (score > bestScore) { bestScore = score; best = k + 1; }
     });
+    // The scene's own figure however it reached the board (a screenshot, an export on a ground, a re-saved copy):
+    // a dark body with two light eyes is that figure even when its outline does not match a filmed frame closely.
+    // It is taken as the plain figure (step 1), or as the haired one (step 3) when its outline is clearly nearer that.
+    if (!best && a.eyes.length === 2 && a.body < 70 && a.eyeLum > 170) {
+      const iouOf = (b: typeof a) => { let both = 0, any = 0; for (let i = 0; i < a.out.length; i++) { if (a.out[i] && b.out[i]) both++; if (a.out[i] || b.out[i]) any++; } return any ? both / any : 0; };
+      best = iouOf(all[2]) > iouOf(all[0]) + 0.08 ? 3 : 1;
+    }
     return best;
   }
   const isFilmStart = async (e: any) => (await filmStageOf(e)) > 0;
@@ -444,6 +451,7 @@ export function mountChar(rootEl: any) {
     const lampFound = lampOf();
     // hair: free lines drawn round the head — over its top and maybe down its sides. Together they span most of
     // the head's width, sit centred on it and reach above it. Rays and a lamp's marks are never hair.
+    const hairAsked = /hair|头发|发/i.test(words);
     const around = marks.filter(m => { if (m.type !== 'brush' && m.type !== 'highlighter') return false; if (kind.get(m) === 'ray' || lampFound?.parts.includes(m)) return false; const b = boxOf(m);
       return b.x > fig.x - fig.w * 0.6 && b.x + b.w < fig.x + fig.w * 1.6 && b.y > fig.y - fig.h * 1.1 && b.y + b.h < fig.y + fig.h * 1.05; });
     const over = (() => { if (!around.length) return [];
@@ -451,7 +459,11 @@ export function mountChar(rootEl: any) {
       // most of a hair line lies close to the head's outline; a lamp's cone stands off from it
       const pts = around.flatMap(ptsOf), close = pts.filter(q => near(q, fig, fig.w * 0.22)).length / Math.max(1, pts.length);
       // (on a figure of the scene, any free lines over its upper half are hair, however they are drawn)
-      if (claims(subject.id) && cover > 0.25 && u2.y < fig.y + fig.h * 0.35 && pts.filter(q => q[1] < fig.y + fig.h * 0.6).length / Math.max(1, pts.length) > 0.5) return around;
+      { const centred = Math.abs(u2.x + u2.w / 2 - (fig.x + fig.w / 2)) < fig.w * 0.3;
+        // …but only lines that sit over the head and nothing else: a lamp or an apple drawn beside it (a small closed
+        // shape, straight rays, lines off to one side) is not hair
+        const others = marks.some(m => !around.includes(m) || (kind.get(m) === 'small' && !inFig(mid(boxOf(m)), 0)));
+        if (claims(subject.id) && (hairAsked || (centred && !others)) && cover > 0.25 && u2.y < fig.y + fig.h * 0.35 && pts.filter(q => q[1] < fig.y + fig.h * 0.6).length / Math.max(1, pts.length) > 0.5) return around; }
       return cover > 0.55 && close > 0.7 && Math.abs(u2.x + u2.w / 2 - (fig.x + fig.w / 2)) < fig.w * 0.3 && u2.y < fig.y + fig.h * 0.12 ? around : []; })();
     const lightWords = /light|lamp|torch|flashlight|shadow|影|光|灯|手电/i.test(words), lookWords = /look|gaze|stare|watch|toward|看|望|盯|注视/i.test(words), hairWords = /hair|头发|发/i.test(words);
     // things to look at: drawings whose middle is off the body (they may overlap its edge), not part of a lamp or hair
@@ -460,7 +472,7 @@ export function mountChar(rootEl: any) {
     if (lookWords && (things.length || outside.length)) return { op: 'look', subject, marks, to: target(things.length ? things : outside), gesture: 'char:beside' };
     if (hairWords && (over.length || around.length)) return { op: 'hair', subject, marks, line: (over.length ? over : around).flatMap(ptsOf) };
     if (lampFound && !hairWords) return { op: 'light', subject, marks, light: lampFound.at, gesture: 'char:lamp', learned: !lightWords && learnedHere('char:lamp') };
-    if (!lightWords && !lookWords && over.length) return { op: 'hair', subject, marks, line: over.flatMap(ptsOf) };
+    if ((!words.trim() || hairWords) && over.length) return { op: 'hair', subject, marks, line: over.flatMap(ptsOf) };
     if (lightWords) { const c = mid(fig), pts = outside.flatMap(ptsOf); const L: Pt = pts.length ? pts.sort((p, q) => q[1] < p[1] ? 1 : -1)[0] : [c[0] - fig.w, fig.y - fig.h]; return { op: 'light', subject, marks, light: L }; }
     if (lookWords) return outside.length ? { op: 'look', subject, marks, to: target(outside) } : null;
     // no words: a gesture explained in words before means what it meant then
@@ -754,6 +766,8 @@ export function mountChar(rootEl: any) {
   addEventListener('pointerup', ev => { pointerDown = false; lastUp = Date.now(); if ((ev.target as HTMLElement)?.closest?.('.cx-dock, .cx-ai-layer')) lastUp = 0; }, true);
   setInterval(async () => {
     if (busy || pointerDown || !lastUp || Date.now() - lastUp < 1300 || gfx.selection.editing) return;
+    // someone writing a request (the prompt is open, a field has the caret) is about to say what they mean: wait
+    { const ae = document.activeElement as HTMLElement | null; if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable) || document.querySelector('.cx-ai-bar.open, .cx-ask.open')) return; }
     const marks = els().filter(fresh).filter(m => { const b = boxOf(m); return Math.max(b.w, b.h) > 8; }); if (!marks.length) return;   // a stray dot is nothing
     const sig = marks.map(m => m.id).join(','); if (sig === offered) return; offered = sig;   // once per set of marks
     const plan = await planFor('');
