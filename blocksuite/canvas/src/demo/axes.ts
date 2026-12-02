@@ -722,7 +722,7 @@ export function mountAxes(rootEl: any) {
   setInterval(async () => {
     // only the window the person is working in acts by itself: a second copy of the board open elsewhere (another tab,
     // the web and the desktop app side by side) sees the same marks arrive and must not answer them too
-    if (!document.hasFocus() || document.hidden) return;
+    if (document.hidden || !lastUp || Date.now() - lastUp > 180000) return;   // (a pen or a finger in an embedded page does not give it the focus: what counts is that the hand was here)
     if (working || pointerDown || Date.now() - lastUp < 1600 || gfx.selection.editing) return;
     for (const first of live().filter(a => !a.of && a.dir === 'h' && (P.items[a.id] ?? []).length)) if (await watchAxis(first)) return;
   }, 500);

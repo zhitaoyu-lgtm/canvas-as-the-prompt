@@ -73,6 +73,7 @@ const HAND: Record<string, { w: number; s: Pt[][] }> = {
   '9': { w: 0.58, s: [[[0.46, 0.24], [0.3, 0.03], [0.12, 0.22], [0.28, 0.46], [0.46, 0.26], [0.46, 0.1], [0.46, 0.62], [0.36, 1]]] },
   m: { w: 0.82, s: [[[0.06, 0.52], [0.06, 1], [0.06, 0.68], [0.22, 0.52], [0.37, 0.68], [0.37, 1], [0.37, 0.68], [0.53, 0.52], [0.68, 0.68], [0.68, 1]]] },
   ' ': { w: 0.3, s: [] },
+  '=': { w: 0.7, s: [[[0.08, 0.5], [0.56, 0.5]], [[0.08, 0.72], [0.56, 0.72]]] },
 };
 
 export function mountRome(rootEl: any) {
@@ -168,7 +169,7 @@ export function mountRome(rootEl: any) {
   // the plan can be asked for again; delete everything and the film starts over. Kept across reloads.
   const P: Record<string, any> = (() => { try { return JSON.parse(localStorage.getItem('cx:rome') || '{}'); } catch { return {}; } })();
   const keep = () => { try { localStorage.setItem('cx:rome', JSON.stringify(P)); } catch { /* not kept */ } };
-  const S = { used: new Set<string>(), busy: false, filled: 0, fills: [] as { which: keyof typeof VALUE; line?: string; ids: string[] }[] } as { map?: string; aerial?: string; plan?: string; section?: string; detail?: string; u: number; used: Set<string>; busy: boolean; filled: number; fills: { which: keyof typeof VALUE; line?: string; ids: string[] }[] };
+  const S = { used: new Set<string>(), busy: false, filled: 0, fills: [] as { which: keyof typeof VALUE; line?: string; ids: string[]; name?: string }[] } as { map?: string; aerial?: string; plan?: string; section?: string; detail?: string; u: number; used: Set<string>; busy: boolean; filled: number; fills: { which: keyof typeof VALUE; line?: string; ids: string[]; name?: string }[] };
   for (const k of ['map', 'aerial', 'plan', 'section', 'detail']) Object.defineProperty(S, k, { enumerable: true, get: () => { const id = P[k]; if (id && !gfx.getElementById(id)) { P[k] = undefined; keep(); } return P[k]; }, set: v => { P[k] = v; keep(); } });
   Object.defineProperty(S, 'u', { enumerable: true, get: () => P.u || 1, set: v => { P.u = v; keep(); } });
   let clearDrop: (() => void) | null = null;
@@ -470,7 +471,9 @@ export function mountRome(rootEl: any) {
       const a: Pt = level ? [from, at] : [at, from], b: Pt = level ? [to, at] : [at, to];
       line(a, b, { arrows: 'both', w: Math.max(0.6, 0.9 * u) });
       for (const e of [a, b]) line(level ? [e[0], e[1] - 5 * u] : [e[0] - 5 * u, e[1]], level ? [e[0], e[1] + 5 * u] : [e[0] + 5 * u, e[1]], { w: Math.max(0.6, 0.9 * u) });
-      const text = `${f.which === 'length' ? 'Length' : f.which === 'width' ? 'Width' : 'Height'} = ${VALUE[f.which]}`, out = level ? (at > pb.y + pb.h / 2 ? 1 : -1) : at > pb.x + pb.w / 2 ? 1 : -1;
+      // thin extension lines carry the building's two ends out to the measure
+      { const c = level ? pb.y + pb.h * (EXT.plan.y0 + EXT.plan.y1) / 2 : pb.x + pb.w * (EXT.plan.x0 + EXT.plan.x1) / 2, past = (at > c ? 1 : -1) * 5 * u; for (const e of [from, to]) line(level ? [e, c] : [c, e], level ? [e, at + past] : [at + past, e], { color: GUIDE, w: Math.max(0.5, 0.7 * u) }); }
+      const text = `${f.name ?? (f.which === 'length' ? 'Length' : f.which === 'width' ? 'Width' : 'Height')} = ${VALUE[f.which]}`, out = level ? (at > pb.y + pb.h / 2 ? 1 : -1) : at > pb.x + pb.w / 2 ? 1 : -1;
       measure.font = `400 ${size}px Inter, sans-serif`; const tw = measure.measureText(text).width;
       words(text, level ? (from + to) / 2 : at + out * (tw / 2 + 12 * u), level ? at + out * 13 * u : (from + to) / 2, size);
     }
@@ -537,6 +540,7 @@ export function mountRome(rootEl: any) {
   const OPEN = /^\s*([A-Za-z一-鿿]{1,10})\s*[=＝:：]\s*$/;
   /** typed: the same text simply goes on, letter by letter */
   async function fillTyped() {
+    if (!S.plan) { const p = images().filter(i => roleOf(i) === 'plan').pop(); if (p) { S.plan = p.id; S.u = boxOf(p).w / 1.0133 / 410; } }
     if (!S.plan || gfx.selection.editing) return;
     for (const e of els()) {
       if (spent(e.id)) continue;
@@ -550,32 +554,68 @@ export function mountRome(rootEl: any) {
       await wait(700); tidyMeasures(); store.captureSync?.(); return;
     }
   }
-  /** written by hand: small strokes ending in an "=" (two short level strokes, one over the other) */
+  /** Written by hand beside a measure line they drew: a letter or a word, with or without its "=". The blank is
+   *  filled in their own hand (the "=" too, if they left it out); then the whole sketch — measure line, the lines
+   *  that carry the ends out, the writing — is redrawn straight and typed. Read from where things are: the writing
+   *  belongs to the long straight line nearest it, and that line's direction says which measure it is. */
+  const unionBox = (bs: Box[]): Box => { const x = Math.min(...bs.map(b => b.x)), y = Math.min(...bs.map(b => b.y)); return { x, y, w: Math.max(...bs.map(b => b.x + b.w)) - x, h: Math.max(...bs.map(b => b.y + b.h)) - y }; };
   let writing = false;
   async function fillWritten() {
-    if (!S.plan || S.busy || writing) return;
-    const pb = boxOf(byId(S.plan)), small = Math.max(pb.w, pb.h) * 0.22;
-    const strokes = els().filter(e => e.type === 'brush' && !spent(e.id)).map(e => ({ e, b: boxOf(e) })).filter(s => s.b.w < small && s.b.h < small);
-    const bars = strokes.filter(s => s.b.w > 6 && s.b.w >= s.b.h * 2.2);
-    for (let i = bars.length - 1; i > 0; i--) for (let j = i - 1; j >= 0; j--) {
-      const p = bars[i], q = bars[j], w = Math.max(p.b.w, q.b.w);
-      const overlap = Math.min(p.b.x + p.b.w, q.b.x + q.b.w) - Math.max(p.b.x, q.b.x), dy = Math.abs(mid(p.b)[1] - mid(q.b)[1]);
-      if (overlap < w * 0.5 || dy < w * 0.12 || dy > w * 1.1) continue;
-      // the word before it: other small strokes just to its left
-      const eq: Box = { x: Math.min(p.b.x, q.b.x), y: Math.min(p.b.y, q.b.y), w, h: Math.max(p.b.y + p.b.h, q.b.y + q.b.h) - Math.min(p.b.y, q.b.y) };
-      const word = strokes.filter(s => s !== p && s !== q && s.b.x + s.b.w <= eq.x + w * 0.3 && s.b.x > eq.x - w * 9 && Math.abs(mid(s.b)[1] - mid(eq)[1]) < w * 2.2);
-      if (!word.length) continue;
-      for (const s of [p, q, ...word]) S.used.add(s.e.id);
-      // which measure: the long straight line nearest the writing says (level = length, upright = width); else in order
-      const lines = els().filter(e => !spent(e.id)).map(e => ({ e, s: straight(e) })).filter(x => x.s && Math.hypot(x.s![1][0] - x.s![0][0], x.s![1][1] - x.s![0][1]) > Math.min(pb.w, pb.h) * 0.45 && !inside(mid(boxOf(x.e)), { x: pb.x + pb.w * 0.2, y: pb.y + pb.h * 0.2, w: pb.w * 0.6, h: pb.h * 0.6 }));
-      const m0 = mid(eq), dist = (x: any) => Math.hypot(mid(boxOf(x.e))[0] - m0[0], mid(boxOf(x.e))[1] - m0[1]), nearest = lines.sort((a, b) => dist(a) - dist(b))[0];
-      const which: keyof typeof VALUE = nearest ? (Math.abs(nearest.s![1][0] - nearest.s![0][0]) >= Math.abs(nearest.s![1][1] - nearest.s![0][1]) ? 'length' : 'width') : (['length', 'width', 'height'] as const)[S.filled % 3];
-      S.filled++;
-      const all = [...word, p, q].map(s => s.b), top = Math.min(...all.map(b => b.y)), bot = Math.max(...all.map(b => b.y + b.h));
-      writing = true; await wait(450);
-      try { const made = await write(VALUE[which], eq.x + w * 1.55, top, Math.max(eq.h * 1.5, (bot - top) * 0.9), p.e.color, p.e.lineWidth ?? 4); if (nearest) S.used.add(nearest.e.id); S.fills.push({ which, line: nearest?.e.id, ids: [...word, p, q].map(s2 => s2.e.id as string).concat(made) }); await wait(750); tidyMeasures(); store.captureSync?.(); } finally { writing = false; }
-      return;
+    if (S.busy || writing) return;
+    const idle = Date.now() - lastUp;
+    for (const plan of images().filter(i => roleOf(i) === 'plan')) {
+      const pb = boxOf(plan), small = Math.max(pb.w, pb.h) * 0.22, least = Math.min(pb.w, pb.h) * 0.4;
+      const around: Box = { x: pb.x - pb.w * 0.7, y: pb.y - pb.h * 0.7, w: pb.w * 2.4, h: pb.h * 2.4 }, core: Box = { x: pb.x + pb.w * 0.2, y: pb.y + pb.h * 0.2, w: pb.w * 0.6, h: pb.h * 0.6 };
+      const fresh2 = els().filter(e => !spent(e.id) && inside(mid(boxOf(e)), around) && !inside(mid(boxOf(e)), core));
+      const lines = fresh2.map(e => ({ e, s: straight(e) })).filter(x => x.s && Math.hypot(x.s![1][0] - x.s![0][0], x.s![1][1] - x.s![0][1]) > least) as { e: any; s: [Pt, Pt] }[];
+      const strokes = fresh2.filter(e => e.type === 'brush').map(e => ({ e, b: boxOf(e) })).filter(q => q.b.w < small && q.b.h < small && !lines.some(l => l.e.id === q.e.id));
+      if (!lines.length || !strokes.length) continue;
+      const toSeg = (p: Pt, a: Pt, b: Pt) => { const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(p[0] - (a[0] + dx * t), p[1] - (a[1] + dy * t)); };
+      const lineOf = (q: { b: Box }) => lines.map(l => ({ l, d: toSeg(mid(q.b), l.s[0], l.s[1]) })).sort((a, b) => a.d - b.d)[0];
+      for (const ln of lines) {
+        const word = strokes.filter(q => { const n = lineOf(q); return n.l === ln && n.d < small * 1.7; }); if (!word.length) continue;
+        // an "=": two short level strokes, one over the other
+        const bars = word.filter(q => q.b.w > 6 && q.b.w >= q.b.h * 2.2); let eq: [typeof word[0], typeof word[0]] | null = null;
+        for (let i = bars.length - 1; i > 0 && !eq; i--) for (let k = i - 1; k >= 0 && !eq; k--) { const p = bars[i], q = bars[k], w = Math.max(p.b.w, q.b.w), overlap = Math.min(p.b.x + p.b.w, q.b.x + q.b.w) - Math.max(p.b.x, q.b.x), dy = Math.abs(mid(p.b)[1] - mid(q.b)[1]); if (overlap >= w * 0.5 && dy >= w * 0.12 && dy <= w * 1.1) eq = [p, q]; }
+        const letters = word.filter(q => !eq || (q !== eq[0] && q !== eq[1])); if (!letters.length) continue;
+        // with its "=" the blank is plainly open; a bare letter is given a moment more, in case they are still writing
+        if (idle < (eq ? 1100 : 2600)) return;
+        const level = Math.abs(ln.s[1][0] - ln.s[0][0]) >= Math.abs(ln.s[1][1] - ln.s[0][1]), which: keyof typeof VALUE = level ? 'length' : 'width';
+        // what they called it: one tall letter is an L, one wide zigzag a W; a longer word is named by what it measures
+        const lb = unionBox(letters.map(q => q.b)), single = letters.length <= 2 && lb.w < small * 0.75 && lb.h < small * 0.9;
+        const name = single ? (lb.h > lb.w * 1.2 ? 'L' : lb.w > lb.h * 0.85 ? 'W' : undefined) : undefined;
+        // the lines that carry the ends out (drawn across the measure line's ends) go with it
+        const ends = lines.filter(o => o !== ln && (Math.abs(o.s[1][0] - o.s[0][0]) >= Math.abs(o.s[1][1] - o.s[0][1])) !== level && [ln.s[0], ln.s[1]].some(p => toSeg(p, o.s[0], o.s[1]) < least * 0.35));
+        for (const q of word) S.used.add(q.e.id); S.used.add(ln.e.id); for (const o of ends) S.used.add(o.e.id);
+        S.plan = plan.id; S.u = pb.w / 1.0133 / 410; S.filled++;
+        const all = unionBox(word.map(q => q.b)), hgt = Math.max(lb.h * 0.9, eq ? Math.max(eq[0].b.w, eq[1].b.w) * 0.9 : 0, 10);
+        writing = true; await wait(450);
+        try {
+          // where a hand would put it: after the word; if a line or the drawing is in the way there, smaller; else on the
+          // line below (or above) the word
+          const text = (eq ? '' : '= ') + VALUE[which], widthAt = (h2: number) => [...text].reduce((t, ch) => t + (HAND[ch] ?? HAND[' ']).w, 0) * h2;
+          const crossed = (bx: Box) => inside(mid(bx), pb, 0) || lines.some(l => { for (let t = 0; t <= 1; t += 0.02) { const p: Pt = [l.s[0][0] + (l.s[1][0] - l.s[0][0]) * t, l.s[0][1] + (l.s[1][1] - l.s[0][1]) * t]; if (inside(p, bx, hgt * 0.12)) return true; } return false; });
+          const spots: { x: number; y: number; h: number }[] = [1, 0.8, 0.62].map(k => ({ x: all.x + all.w + hgt * k * 0.45, y: lb.y + (lb.h - hgt * k) / 2, h: hgt * k }));
+          spots.push({ x: all.x, y: all.y + all.h + hgt * 0.35, h: hgt * 0.8 }, { x: all.x, y: all.y - hgt * 1.15, h: hgt * 0.8 }, { x: all.x - widthAt(hgt * 0.8) * 0.5, y: all.y + all.h + hgt * 0.35, h: hgt * 0.8 });
+          const spot = spots.find(q => !crossed({ x: q.x, y: q.y, w: widthAt(q.h), h: q.h })) ?? spots[0];
+          const made = await write(text, spot.x, spot.y, spot.h, letters[0].e.color, letters[0].e.lineWidth ?? 4);
+          S.fills.push({ which, line: ln.e.id, name, ids: [...word.map(q => q.e.id as string), ...ends.map(o => o.e.id as string), ...made] });
+          // the other measure may still be coming: the sketch is redrawn once nothing more is waiting to be filled
+          await wait(900); if (!(await pendingMeasure())) tidyMeasures(); store.captureSync?.();
+        } finally { writing = false; }
+        return;
+      }
     }
+  }
+  /** whether another hand-written measure is still on the board, unfilled */
+  async function pendingMeasure() {
+    for (const plan of images().filter(i => roleOf(i) === 'plan')) {
+      const pb = boxOf(plan), small = Math.max(pb.w, pb.h) * 0.22, least = Math.min(pb.w, pb.h) * 0.4, around: Box = { x: pb.x - pb.w * 0.7, y: pb.y - pb.h * 0.7, w: pb.w * 2.4, h: pb.h * 2.4 }, core: Box = { x: pb.x + pb.w * 0.2, y: pb.y + pb.h * 0.2, w: pb.w * 0.6, h: pb.h * 0.6 };
+      const f2 = els().filter(e => !spent(e.id) && inside(mid(boxOf(e)), around) && !inside(mid(boxOf(e)), core));
+      const hasLine = f2.some(e => { const s2 = straight(e); return s2 && Math.hypot(s2[1][0] - s2[0][0], s2[1][1] - s2[0][1]) > least; });
+      if (hasLine && f2.some(e => e.type === 'brush' && boxOf(e).w < small && boxOf(e).h < small)) return true;
+    }
+    return false;
   }
   /** write with the pen: each stroke is drawn, then left on the board as a real pen stroke in the user's colour and width */
   async function write(text: string, x: number, y: number, h: number, color: any, lw: number) {
@@ -637,7 +677,7 @@ export function mountRome(rootEl: any) {
       setTimeout(() => dispatchEvent(new Event('cx-ai-open')), 220);
     }, 420);
   }, true);
-  setInterval(() => { if (!document.hasFocus() || document.hidden) return; if (!pointerDown && Date.now() - lastUp > 1100) { void fillTyped(); void fillWritten(); } }, 400);
+  setInterval(() => { if (document.hidden || Date.now() - lastUp > 180000) return; if (!pointerDown && Date.now() - lastUp > 1100) { void fillTyped(); void fillWritten(); } }, 400);
 
   /** The background reading leaves the film's own marks and pictures alone. */
   const owns = (ids: Set<string>) => {

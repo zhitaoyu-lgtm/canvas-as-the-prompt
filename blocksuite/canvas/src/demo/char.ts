@@ -786,7 +786,7 @@ export function mountChar(rootEl: any) {
   setInterval(async () => {
     // only the window the person is working in acts by itself: a second copy of the board open elsewhere (another tab,
     // the web and the desktop app side by side) sees the same marks arrive and must not answer them too
-    if (!document.hasFocus() || document.hidden) return;
+    if (document.hidden || !lastUp || Date.now() - lastUp > 180000) return;   // (a pen or a finger in an embedded page does not give it the focus: what counts is that the hand was here)
     if (busy || pointerDown || !lastUp || Date.now() - lastUp < 1300 || gfx.selection.editing) return;
     // someone writing a request (the prompt is open, a field has the caret) is about to say what they mean: wait
     { const ae = document.activeElement as HTMLElement | null; if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable) || document.querySelector('.cx-ai-bar.open, .cx-ask.open')) return; }
