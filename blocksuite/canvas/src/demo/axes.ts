@@ -127,8 +127,17 @@ export function mountAxes(rootEl: any) {
   function asLine(e: any): Drawn | null {
     if (e.type !== 'connector' && e.type !== 'brush') return null;
     const p = ptsOf(e); if (p.length < 2) return null;
-    let a = p[0], b = p[p.length - 1]; const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (e.type === 'brush') { const L = p.reduce((v, q, i) => (i ? v + Math.hypot(q[0] - p[i - 1][0], q[1] - p[i - 1][1]) : 0), 0); if (!L || len / L < 0.8) return null; }   // a line drawn by hand wavers a little
+    let a = p[0], b = p[p.length - 1];
+    if (e.type === 'brush') {
+      // a line drawn by hand wavers a little; an arrow drawn in one go ends in its head (out to the tip, then the two
+      // barbs): the line is the run out to the farthest point, the short rest is the head
+      let k = p.length - 1, far = 0; for (let i = 1; i < p.length; i++) { const d0 = Math.hypot(p[i][0] - a[0], p[i][1] - a[1]); if (d0 > far) { far = d0; k = i; } }
+      const run = (i0: number, i1: number) => { let v = 0; for (let i = i0 + 1; i <= i1; i++) v += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return v; };
+      const body = run(0, k), head = run(k, p.length - 1);
+      if (!body || far / body < 0.8 || head > body * 0.4) return null;
+      b = p[k];
+    }
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (len < 160) return null;
     const dx = Math.abs(b[0] - a[0]), dy = Math.abs(b[1] - a[1]), dir: 'h' | 'v' = dx >= dy ? 'h' : 'v';
     if (Math.min(dx, dy) / Math.max(dx, dy) > 0.36) return null;   // a slanted line is not an axis
@@ -650,6 +659,32 @@ export function mountAxes(rootEl: any) {
     if (!sel.length && /poster|海报|招贴/i.test(w)) {
       const pt = W.cxAskAt as Pt | undefined, c: Pt = pt ?? [gfx.viewport.centerX, gfx.viewport.centerY];
       return gatherPosters(c);
+    }
+    // ── the poster wall onto a timeline: the demonstrated path, kept certain ──
+    // Posters of the wall that are not yet on an axis, and either the request speaks of time or a level line has been
+    // drawn for them (with at most one end named — two named ends are a scale of the user's own): they go onto the
+    // timeline, whatever exactly was selected (the posters, the arrow, its label, everything or nothing) and however
+    // the arrow was drawn.
+    {
+      const sorted = new Set(Object.values(P.items).flat()), loose = Object.keys(P.posters).map(byId).filter(e => e && !sorted.has(e.id)) as any[];
+      if (loose.length >= 2) {
+        const picked = sel.filter(e => posterOf(e.id) && !sorted.has(e.id)), items = picked.length >= 2 ? picked : loose, ib = unionBox(items.map(boxOf));
+        const flatOf = (pool: any[]) => (pool.filter(e => !mine.has(e.id)).map(asLine).filter(l => l && l.dir === 'h') as Drawn[]).sort((p2, q2) => q2.len - p2.len)[0];
+        const nearWall = (l: Drawn) => { const lb = boxOf(l.el); return lb.x < ib.x + ib.w + ib.w * 0.6 && lb.x + lb.w > ib.x - ib.w * 0.6 && Math.abs(mid(lb)[1] - mid(ib)[1]) < ib.h * 1.6 + 600; };
+        let flat0: Drawn | undefined = flatOf(sel) ?? flatOf(els().filter(e => !posterOf(e.id))); if (flat0 && !sel.includes(flat0.el) && !nearWall(flat0)) flat0 = undefined;
+        const ownScale = !!flat0 && !!flat0.ends[0] && !!flat0.ends[1] && !timeWord.test(flat0.ends.join(' '));
+        const aboutThese = !sel.length || picked.length >= 2 || (!!flat0 && sel.includes(flat0.el)) || sel.some(e => flat0?.labels.includes(e.id));
+        if (!ownScale && aboutThese && (timeWord.test(w) || (flat0 && (sel.length || timeWord.test(flat0.label))))) {
+          if (!flat0) {
+            // no line was drawn: one is laid under the wall, as they would have drawn it
+            const y = ib.y + ib.h + Math.max(120, ib.h * 0.12), x0 = ib.x - ib.w * 0.05, x1 = ib.x + ib.w * 1.05;
+            const id = surf.addElement({ type: 'connector', mode: 0, source: { position: [x0, y] }, target: { position: [x1, y] }, stroke: INK, strokeWidth: 2, rearEndpointStyle: 'Arrow' }) as string;
+            for (let i = 0; i < 12 && !flat0; i++) { await wait(60); const e = byId(id); flat0 = (e && asLine(e)) || undefined; }
+            if (!flat0) { remove(id); return false; }
+          }
+          return sortOnto(flat0, items, `${w} time`);
+        }
+      }
     }
     if (!sel.length) return false;
     // a ring round a stretch of an axis, and a question
