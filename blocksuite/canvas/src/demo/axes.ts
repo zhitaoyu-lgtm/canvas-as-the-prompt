@@ -437,7 +437,7 @@ export function mountAxes(rootEl: any) {
       const pad = d.len * 0.04, y = (d.a[1] + d.b[1]) / 2;
       ax = { id: '', kind: 'scale', dir: 'h', a: [d.a[0] + pad, y], b: [d.b[0] - pad * 1.6, y], min: 0, max: 1, name: d.label || 'scale', poles: [d.ends[0] || 'low', d.ends[1] || 'high'], user: [d.el.id, ...d.labels], made: [] };
     }
-    await wait(900); stop();
+    await wait(1500); stop();   // a moment of thought before it moves
     lookAt(unionBox([region, { x: ax.a[0], y: ax.a[1] - 300, w: ax.b[0] - ax.a[0], h: 400 }]));
     // first it is read: the clean axis, and a line saying how; then the things go onto it
     await drawAxis(ax);
@@ -475,12 +475,19 @@ export function mountAxes(rootEl: any) {
     // the first is the top); failing that, the request itself names the scale
     const clean = (t: string) => t.replace(/[-\s]*led$/i, '').trim();
     let [lowName, highName] = d.ends.map(clean);   // bottom end, top end
-    if (d.ink[0].length || d.ink[1].length) { const [l2, h2] = await Promise.all([lowName ? '' : readInk(d.ink[0]), highName ? '' : readInk(d.ink[1])]); lowName = lowName || clean(l2); highName = highName || clean(h2); }
+    const filmed0 = items.every(e => posterOf(e.id));
+    for (const k of inkBeside(d)) if (!d.labels.includes(k.id)) d.labels.push(k.id);   // writing anywhere by the line is its draft too
+    if (filmed0) {   // the wall's two kinds are known: one of them named says the other
+      const isT = (t: string) => /type|typo|text|letter|字/i.test(t), isI = (t: string) => /image|picture|photo|illustr|图/i.test(t);
+      if (lowName && !highName) highName = isT(lowName) ? 'image' : isI(lowName) ? 'type' : highName;
+      if (highName && !lowName) lowName = isT(highName) ? 'image' : isI(highName) ? 'type' : lowName;
+    }
+    if (!filmed0 && (d.ink[0].length || d.ink[1].length)) { const [l2, h2] = await Promise.all([lowName ? '' : readInk(d.ink[0]), highName ? '' : readInk(d.ink[1])]); lowName = lowName || clean(l2); highName = highName || clean(h2); }
     if (!lowName && !highName) { const m = /([\w\u4e00-\u9fa5]+)\s*(?:vs\.?|↔|<->|→|和|与|到|\/|,|，)\s*([\w\u4e00-\u9fa5]+)/i.exec(words2.replace(/纵轴|横轴|axis|vertical|按照|排列|sort|by/gi, ' ')); if (m) { highName = m[1]; lowName = m[2]; } }
     const filmed = items.every(e => posterOf(e.id));
     if (!lowName && !highName && !filmed && !words2.trim()) return false;   // nothing says what the line measures
     const stop = think([x + 14 * u, Math.min(d.a[1], d.b[1])]);
-    await wait(1200); stop();
+    await wait(1500); stop();
     // How long the user drew it says nothing exact: what they meant is "an axis up and down from here". It is drawn
     // as long as the things need — the same reach above and below the first axis, past the last row on either side.
     const span0 = first.b[0] - first.a[0], perStep0 = span0 / Math.max(1, Math.min(14, (first.max - first.min) / (first.step ?? 10)));
@@ -732,6 +739,32 @@ export function mountAxes(rootEl: any) {
   addEventListener('pointerdown', () => { pointerDown = true; }, true);
   addEventListener('pointerup', () => { pointerDown = false; lastUp = Date.now(); }, true);
   let working = false;
+  /** writing by hand that belongs to a drawn line: small strokes beside it (anywhere along it), not its own arrowheads */
+  const inkBeside = (d: Drawn) => {
+    const ux = (d.b[0] - d.a[0]) / d.len, uy = (d.b[1] - d.a[1]) / d.len, reach = Math.max(70, d.len * 0.12), off = Math.max(170, d.len * 0.2), tip = Math.max(16, d.len * 0.02);
+    return els().filter(k => k !== d.el && k.type === 'brush' && !mine.has(k.id)).filter(k => { const kb = boxOf(k), c = mid(kb), rx = c[0] - d.a[0], ry = c[1] - d.a[1], s2 = rx * ux + ry * uy, dist = Math.abs(rx * uy - ry * ux);
+      return Math.max(kb.w, kb.h) < d.len * 0.35 && s2 > -reach && s2 < d.len + reach && dist < off && !ptsOf(k).some(q => Math.hypot(q[0] - d.a[0], q[1] - d.a[1]) < tip || Math.hypot(q[0] - d.b[0], q[1] - d.b[1]) < tip); });
+  };
+  /** The demonstrated scene, read without being asked: the poster wall, a level line drawn for it, and a word by the
+   *  line (typed "time", or anything written by hand) → the timeline. True when done, or while it waits for the hand. */
+  async function watchWall(): Promise<boolean> {
+    const sorted = new Set(Object.values(P.items).flat()), loose = Object.keys(P.posters).map(byId).filter(e => e && !sorted.has(e.id)) as any[];
+    if (loose.length < 2) return false;
+    const ib = unionBox(loose.map(boxOf));
+    for (const e of els()) {
+      if (seen.has(e.id) || mine.has(e.id) || posterOf(e.id)) continue;
+      const d = asLine(e); if (!d || d.dir !== 'h') continue;
+      const lb = boxOf(e); if (!(lb.x < ib.x + ib.w * 1.6 && lb.x + lb.w > ib.x - ib.w * 0.6 && Math.abs(mid(lb)[1] - mid(ib)[1]) < ib.h * 1.6 + 600)) continue;
+      const typed = timeWord.test(`${d.label} ${d.ends.join(' ')}`), written = inkBeside(d).length > 0;
+      if (!typed && !written) continue;                                  // a bare line waits for its word
+      if (d.ends[0] && d.ends[1] && !typed) continue;                    // two named ends: a scale of their own, asked for in words
+      if (Date.now() - lastUp < (written ? 2600 : 1600) || Date.now() - lastKey < 2200) return true;
+      seen.add(e.id); working = true;
+      try { for (const k of inkBeside(d)) if (!d.labels.includes(k.id)) d.labels.push(k.id); await sortOnto(d, loose, 'time'); } finally { working = false; }
+      return true;
+    }
+    return false;
+  }
   /** one sorted axis is watched: true when something was done for it, or it is waiting for the hand to rest */
   async function watchAxis(first: Axis): Promise<boolean> {
     // the words at an axis' end were rewritten (or new ones put there): the standard changed, so it is sorted again,
@@ -750,7 +783,10 @@ export function mountAxes(rootEl: any) {
       // only when BOTH ends are named (typed or written by hand): one name alone may be half-way through writing.
       // With one name or none, it waits to be asked.
       const named2 = (i: 0 | 1) => !!d.ends[i] || d.ink[i].length > 0;
-      if (!named2(0) || !named2(1)) continue;
+      // on the demonstrated poster wall any word by the line will do (its two kinds are known); elsewhere one name alone
+      // may be half-way through writing
+      const wall = (P.items[first.id] ?? []).every(i => posterOf(i));
+      if (wall ? !(named2(0) || named2(1) || inkBeside(d).length) : !named2(0) || !named2(1)) continue;
       if (Date.now() - lastUp < (d.ink[0].length || d.ink[1].length ? 3200 : 2400) || Date.now() - lastKey < 2400) return true;   // a moment after the last stroke or key
       seen.add(e.id); working = true;
       try { await secondAxis(d, first); } finally { working = false; }
@@ -763,6 +799,7 @@ export function mountAxes(rootEl: any) {
     // the web and the desktop app side by side) sees the same marks arrive and must not answer them too
     if (document.hidden || !lastUp || Date.now() - lastUp > 180000) return;   // (a pen or a finger in an embedded page does not give it the focus: what counts is that the hand was here)
     if (working || pointerDown || Date.now() - lastUp < 1600 || gfx.selection.editing) return;
+    if (await watchWall()) return;
     for (const first of live().filter(a => !a.of && a.dir === 'h' && (P.items[a.id] ?? []).length)) if (await watchAxis(first)) return;
   }, 500);
 
