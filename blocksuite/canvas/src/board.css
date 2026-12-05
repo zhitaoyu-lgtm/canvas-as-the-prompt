@@ -745,10 +745,12 @@ body:has(.cx-pend-dots.on) .cx-sense-think { display: none !important; }
   will-change: transform; transform: translate(-50%, 0); backface-visibility: hidden; -webkit-font-smoothing: antialiased; transition: opacity .35s ease; }
 .cx-axes-card.enter { opacity: 0; }
 .cx-axes-card-head b { display: block; font-weight: 600; line-height: 1.35; white-space: nowrap; }
-.cx-axes-card.open { width: max-content; max-width: calc(var(--u,1) * 260px); padding: calc(var(--u,1) * 12px) calc(var(--u,1) * 14px); border-radius: calc(var(--u,1) * 12px); }
+.cx-axes-card.open { width: max-content; max-width: calc(var(--u,1) * 380px); padding: calc(var(--u,1) * 12px) calc(var(--u,1) * 14px); border-radius: calc(var(--u,1) * 12px); }
 .cx-axes-card-body { display: none; margin-top: .6em; padding-top: .6em; border-top: calc(var(--u,1) * 1px) solid rgba(0,0,0,.07); }
 .cx-axes-card.open .cx-axes-card-body { display: block; }
-.cx-axes-card-body p { margin: 0; line-height: 1.4; color: #3a3a3c; white-space: nowrap; }
+/* the card is as wide as its longest line (any language); only a very long line wraps, inside the card */
+.cx-axes-card-body p { margin: 0; line-height: 1.4; color: #3a3a3c; white-space: normal; overflow-wrap: anywhere; }
+.cx-axes-card.open .cx-axes-card-head b { white-space: normal; overflow-wrap: anywhere; }
 .cx-axes-card-body p + p { margin-top: .5em; }
 .cx-axes-card:focus { outline: calc(var(--u,1) * 1.5px) solid #0c8ce9; outline-offset: 0; }
 .cx-axes-card:focus:not(:focus-visible) { outline: calc(var(--u,1) * 1.5px) solid #0c8ce9; }

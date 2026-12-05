@@ -481,7 +481,11 @@ export function mountAxes(rootEl: any) {
     if (!lowName && !highName && !filmed && !words2.trim()) return false;   // nothing says what the line measures
     const stop = think([x + 14 * u, Math.min(d.a[1], d.b[1])]);
     await wait(1200); stop();
-    const top = Math.min(d.a[1], d.b[1]), bot = Math.max(d.a[1], d.b[1]);
+    // How long the user drew it says nothing exact: what they meant is "an axis up and down from here". It is drawn
+    // as long as the things need — the same reach above and below the first axis, past the last row on either side.
+    const span0 = first.b[0] - first.a[0], perStep0 = span0 / Math.max(1, Math.min(14, (first.max - first.min) / (first.step ?? 10)));
+    const rowH0 = Math.max(64 * u, Math.min(perStep0 * 0.62, 200 * u)) + 28 * u, half = 86 * u + 4 * rowH0 + 24 * u;
+    const top = first.a[1] - half, bot = first.a[1] + half;
     const ax: Axis = { id: '', kind: 'scale', dir: 'v', a: [x, bot], b: [x, top], min: 0, max: 1, name: lowName || highName ? `${highName || 'more'} / ${lowName || 'less'}` : (filmed ? 'type / image' : words2.trim()), poles: [lowName || (filmed ? 'image' : 'less'), highName || (filmed ? 'type' : 'more')], user: [d.el.id, ...d.labels], made: [], of: first.id };
     // the year labels go up to the first axis' far side, so the lower half is free for things
     await drawAxis(ax);
