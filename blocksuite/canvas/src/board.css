@@ -753,3 +753,6 @@ body:has(.cx-pend-dots.on) .cx-sense-think { display: none !important; }
 .cx-axes-card:focus { outline: calc(var(--u,1) * 1.5px) solid #0c8ce9; outline-offset: 0; }
 .cx-axes-card:focus:not(:focus-visible) { outline: calc(var(--u,1) * 1.5px) solid #0c8ce9; }
 .cx-axes-menu { z-index: 60; }
+
+/* a finger or a pencil held on the board is ours to read: no system callout, no text loupe */
+affine-edgeless-root { -webkit-touch-callout: none; }

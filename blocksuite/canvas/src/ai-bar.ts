@@ -432,7 +432,7 @@ export function mountAiBar(rootEl: any, onSubmit?: (prompt: string, ids: string[
     item('Add note', () => dispatchEvent(new CustomEvent('cx-add-note', { detail: { x: mx, y: my } })));
     item('Add frame', () => { try { (gfx.std ?? rootEl.std).store.addBlock('affine:frame', { xywh: `[${mx},${my},640,420]`, title: new ((window as any).cxDev.Text)('Section') } as any, gfx.surface.id); } catch { /* no frame */ } });
     m.append(h('div', 'cx-spot-sep'));
-    item('Ask AI…', () => openAt(cx, cy, mx, my));
+    item('Ask AI…', () => { openAt(cx, cy, mx, my); try { input.focus({ preventScroll: true }); } catch { /* the delayed focus will do */ } });   // focused within the tap itself, so a touch keyboard comes up
     layer.append(m);
     const r = m.getBoundingClientRect();
     m.style.left = `${Math.min(cx, innerWidth - r.width - 8)}px`; m.style.top = `${Math.min(cy, innerHeight - r.height - 8)}px`;
@@ -490,6 +490,33 @@ export function mountAiBar(rootEl: any, onSubmit?: (prompt: string, ids: string[
   dot.addEventListener('click', e => { e.stopPropagation(); openFromDot(); });
 
   window.addEventListener('cx-ai-open', () => openFromDot());
+
+  // Pencil or finger: holding still on the empty board for half a second opens the same short menu a right click does
+  // (Paste / Add note / Add frame / Ask AI…). A mouse keeps its right click.
+  {
+    let timer = 0, at: { x: number; y: number; id: number } | null = null, before = new Set<string>();
+    const byHand = (e: PointerEvent) => e.pointerType === 'pen' || e.pointerType === 'touch';
+    const onBoard = (e: Event) => e.composedPath().includes(rootEl) && !inChrome(e) && !(e.target as El).closest?.('.cx-ai-layer, .cx-dock, .cx-spot-menu, input, textarea, [contenteditable="true"]');
+    const cancel = () => { clearTimeout(timer); timer = 0; at = null; };
+    window.addEventListener('pointerdown', e => {
+      if (at || !e.isPrimary) { cancel(); return; }                 // a second finger: a pinch or a pan, not a hold
+      if (!byHand(e) || !onBoard(e) || open || busy || gfx.selection.editing) return;
+      const cx = e.clientX, cy = e.clientY, [mx, my] = gfx.viewport.toModelCoordFromClientCoord([cx, cy]);
+      let hit: any = null; try { hit = gfx.getElementByPoint(mx, my); } catch { /* none */ }
+      if (hit) return;                                              // only the empty board
+      at = { x: cx, y: cy, id: e.pointerId }; before = new Set((gfx.gfxElements as any[]).map(m => m.id));
+      timer = window.setTimeout(() => {
+        timer = 0; if (!at) return; at = null;
+        // with a pen tool in hand the hold has begun a dot: it was not drawing
+        const z = gfx.viewport.zoom, clean = () => { for (const m of [...(gfx.gfxElements as any[])]) if ((m.type === 'brush' || m.type === 'highlighter') && !before.has(m.id)) { const b = m.elementBound; if (b.w * z < 16 && b.h * z < 16 && Math.hypot(b.x + b.w / 2 - mx, b.y + b.h / 2 - my) * z < 40) { try { gfx.surface.deleteElement(m.id); } catch { /* gone */ } } } };
+        clean(); addEventListener('pointerup', () => setTimeout(clean, 60), { once: true, capture: true });
+        gfx.selection.set({ elements: [] });
+        spotMenu(cx, cy, mx, my);
+      }, 500);
+    }, true);
+    window.addEventListener('pointermove', e => { if (at && e.pointerId === at.id && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 10) cancel(); }, true);
+    for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, e => { if (at && (e as PointerEvent).pointerId === at.id) cancel(); }, true);
+  }
   // Keyboard: "/" with a selection opens the prompt.
   window.addEventListener('keydown', e => {
     if (e.key !== '/' || open) return;
